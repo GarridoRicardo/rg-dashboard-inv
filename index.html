@@ -271,6 +271,7 @@ tfoot td{
     <button class="btn btn-ghost btn-sm" onclick="openModal('quoteModal')">✏️ Cotizaciones</button>
     <button class="btn btn-ghost btn-sm" onclick="exportBackup()">⬇️ Backup</button>
     <button class="btn btn-ghost btn-sm" onclick="document.getElementById('importInput').click()">⬆️ Importar</button>
+    <button class="btn btn-success btn-sm" id="saveGhBtn" onclick="saveToGitHub()">💾 Guardar</button>
     <button class="btn btn-primary btn-sm" id="refreshBtn" onclick="refreshAll()">🔄 Actualizar precios</button>
     <input type="file" id="importInput" accept=".json" onchange="importBackup(event)">
   </div>
@@ -428,17 +429,18 @@ const DEFAULT = {
       {id:7,fecha:'2026-07-28',cantidad_usd:200,cotiz_compra:1520},
       {id:8,fecha:'2026-08-07',cantidad_usd:600,cotiz_compra:1520},
       {id:9,fecha:'2026-08-12',cantidad_usd:400,cotiz_compra:1515},
+      {id:10,fecha:'2026-09-07',cantidad_usd:1000,cotiz_compra:1525},
+      {id:11,fecha:'2026-10-08',cantidad_usd:1000,cotiz_compra:1535},
     ],
     btc: [
       {id:1,descripcion:'Remanente 2025',fecha:'2025-01-01',cantidad_btc:0.00054549,cotiz_compra:92306367},
       {id:2,descripcion:'Compra mayo 2026',fecha:'2026-05-01',cantidad_btc:0.00325094,cotiz_compra:92306367},
     ],
     plazos_fijos: [
-      {id:1,entidad:'Mercado Pago',tipo:'Plazo Fijo',fecha_inicio:'2025-06-01',dias:31,capital:1004516.78,tna:0.179},
-      {id:2,entidad:'Uala',tipo:'Plazo Fijo',fecha_inicio:'2026-08-06',dias:32,capital:2068091.58,tna:0.19},
+      {id:2,entidad:'Uala',tipo:'Plazo Fijo',fecha_inicio:'2026-10-07',dias:35,capital:3156091.6,tna:0.22},
     ]
   },
-  quotes:{usd_blue:1455,btc_ars:92306367,stocks:{YPFD:8292.5,GGAL:8310,GCLA:2380,SUPV:2835,PAMP:5095},src:{}},
+  quotes:{usd_blue:1565,btc_ars:132766778,stocks:{YPFD:8292.5,GGAL:8310,GCLA:2380,SUPV:2835,PAMP:5095},src:{usd_blue:'live',btc_ars:'live',GCLA:'manual',GGAL:'manual',YPFD:'manual',SUPV:'manual',PAMP:'manual'}},
   history:[],
   last_updated:null
 };
@@ -1238,6 +1240,64 @@ function switchTab(name){
 // ══════════════════════════════════════════════════════════════
 // BACKUP & IMPORT
 // ══════════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════════
+// GITHUB SAVE
+// ══════════════════════════════════════════════════════════════
+const GH_TOKEN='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';
+const GH_REPO='GarridoRicardo/rg-dashboard-inv';
+const GH_FILE='index.html';
+const GH_BRANCH='main';
+
+async function saveToGitHub(){
+  const btn=document.getElementById('saveGhBtn');
+  btn.disabled=true;btn.textContent='⏳ Guardando...';
+  try{
+    // 1. Get current file SHA
+    const meta=await fetch(`https://api.github.com/repos/${GH_REPO}/contents/${GH_FILE}?ref=${GH_BRANCH}`,{
+      headers:{Authorization:`Bearer ${GH_TOKEN}`,Accept:'application/vnd.github+json'}
+    }).then(r=>r.json());
+    if(!meta.sha)throw new Error(meta.message||'No se pudo obtener el archivo');
+    const sha=meta.sha;
+
+    // 2. Build updated index.html with current state embedded in DEFAULT
+    const currentHtml=atob(meta.content.replace(/\n/g,''));
+    const newDefault=buildDefaultBlock(S);
+    const updated=currentHtml.replace(/const DEFAULT = \{[\s\S]*?\n\};/,newDefault);
+    if(updated===currentHtml)throw new Error('No se pudo localizar el bloque DEFAULT en el archivo');
+
+    // 3. Commit
+    const res=await fetch(`https://api.github.com/repos/${GH_REPO}/contents/${GH_FILE}`,{
+      method:'PUT',
+      headers:{Authorization:`Bearer ${GH_TOKEN}`,Accept:'application/vnd.github+json','Content-Type':'application/json'},
+      body:JSON.stringify({
+        message:`chore: actualizar datos cartera ${today()}`,
+        content:btoa(unescape(encodeURIComponent(updated))),
+        sha,
+        branch:GH_BRANCH
+      })
+    }).then(r=>r.json());
+    if(!res.commit)throw new Error(res.message||'Error al commitear');
+    toast('✅ Guardado en repo exitosamente','success');
+  }catch(e){
+    console.error(e);
+    toast('❌ Error: '+e.message,'error');
+  }finally{
+    btn.disabled=false;btn.textContent='💾 Guardar';
+  }
+}
+
+function buildDefaultBlock(s){
+  const t=s.transactions;
+  const q=s.quotes;
+  const acc=t.acciones.map(x=>`      {id:${x.id},ticker:'${x.ticker}',fecha:'${x.fecha}',cantidad:${x.cantidad},precio_compra:${x.precio_compra}}`).join(',\n');
+  const dol=t.dolares.map(x=>`      {id:${x.id},fecha:'${x.fecha}',cantidad_usd:${x.cantidad_usd},cotiz_compra:${x.cotiz_compra}}`).join(',\n');
+  const btc=t.btc.map(x=>`      {id:${x.id},descripcion:'${x.descripcion}',fecha:'${x.fecha}',cantidad_btc:${x.cantidad_btc},cotiz_compra:${x.cotiz_compra}}`).join(',\n');
+  const pf=t.plazos_fijos.map(x=>`      {id:${x.id},entidad:'${x.entidad}',tipo:'${x.tipo}',fecha_inicio:'${x.fecha_inicio}',dias:${x.dias},capital:${x.capital},tna:${x.tna}}`).join(',\n');
+  const stocks=Object.entries(q.stocks).map(([k,v])=>`${k}:${v}`).join(',');
+  const src=Object.entries(q.src||{}).map(([k,v])=>`${k}:'${v}'`).join(',');
+  return `const DEFAULT = {\n  transactions: {\n    acciones: [\n${acc},\n    ],\n    dolares: [\n${dol},\n    ],\n    btc: [\n${btc},\n    ],\n    plazos_fijos: [\n${pf},\n    ]\n  },\n  quotes:{usd_blue:${q.usd_blue},btc_ars:${q.btc_ars},stocks:{${stocks}},src:{${src}}},\n  history:[],\n  last_updated:null\n};`;
+}
+
 function exportBackup(){
   const blob=new Blob([JSON.stringify(S,null,2)],{type:'application/json'});
   const a=document.createElement('a');
